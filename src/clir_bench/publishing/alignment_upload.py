@@ -15,11 +15,11 @@ from .generations import sha256
 
 CONTRACT = "cross_language_evidence_terra_v1"
 LANGUAGES = frozenset({"en", "de", "es", "fr", "zh"})
-ADDED_QA_COLUMNS = frozenset({
+_SHARED_QA_COLUMNS = frozenset({
     "evidence_all_languages", "evidence_alignment_status",
     "evidence_alignment_eligibility", "evidence_alignment_contract",
-    *(f"evidence_{language}" for language in LANGUAGES),
 })
+ADDED_QA_COLUMNS = _SHARED_QA_COLUMNS | {f"evidence_{language}" for language in LANGUAGES}
 READABLE_CSV = "exports/qa_evidence_readable.csv"
 
 
@@ -47,7 +47,8 @@ def _file(root: Path, name: str) -> Path:
     return path
 
 
-def _validate(old_output: Path, patch_output: Path, repo_id: str | None) -> tuple[dict, dict, list[str]]:
+def _validate(old_output: Path, patch_output: Path, repo_id: str | None, *,
+              languages: frozenset[str], contract: str) -> tuple[dict, dict, list[str]]:
     old = _manifest(old_output)
     manifest_path = _file(patch_output, "manifest.json")
     new = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -57,11 +58,11 @@ def _validate(old_output: Path, patch_output: Path, repo_id: str | None) -> tupl
             != {key: value for key, value in new.items() if key not in {"files", "evidence_alignment"}}):
         raise ValueError("original release metadata or configuration counts changed")
     alignment = new.get("evidence_alignment") or {}
-    if (alignment.get("contract") != CONTRACT
+    if (alignment.get("contract") != contract
             or alignment.get("base_manifest_sha256") != sha256(old_output / "manifest.json")
             or not alignment.get("base_revision")
             or not alignment.get("base_repo_id")
-            or set(alignment.get("languages", [])) != LANGUAGES):
+            or set(alignment.get("languages", [])) != languages):
         raise ValueError("alignment patch does not identify the approved original release")
     if repo_id is not None and alignment["base_repo_id"] != repo_id:
         raise ValueError("alignment patch is intended for a different repository")
@@ -94,22 +95,23 @@ def _validate(old_output: Path, patch_output: Path, repo_id: str | None) -> tupl
     new_qas = {name for name in new["files"] if name.startswith("data/qas/")}
     if not old_qas or old_qas != new_qas:
         raise ValueError("original QA shard paths must remain unchanged")
+    added_columns = _SHARED_QA_COLUMNS | {f"evidence_{language}" for language in languages}
     for name in sorted(old_qas):
         original = pq.read_table(old_output / name)
         updated = pq.read_table(_file(patch_output, name))
         if (updated.column_names[:len(original.column_names)] != original.column_names
                 or len(updated.column_names) != len(set(updated.column_names))
-                or set(updated.column_names) - set(original.column_names) != ADDED_QA_COLUMNS):
+                or set(updated.column_names) - set(original.column_names) != added_columns):
             raise ValueError(f"unexpected QA schema changes: {name}")
         if not original.equals(updated.select(original.column_names), check_metadata=True):
             raise ValueError(f"original QA values, schema, count, or order changed: {name}")
         for column in ("evidence_all_languages", "evidence_alignment_status"):
             dtype = updated.schema.field(column).type
-            if (not pa.types.is_struct(dtype) or {field.name for field in dtype} != LANGUAGES
+            if (not pa.types.is_struct(dtype) or {field.name for field in dtype} != languages
                     or any(not pa.types.is_list(field.type)
                            or not pa.types.is_struct(field.type.value_type) for field in dtype)):
                 raise ValueError(f"invalid multilingual evidence column: {column}")
-        for language in LANGUAGES:
+        for language in languages:
             if updated.schema.field(f"evidence_{language}").type != pa.list_(pa.string()):
                 raise ValueError(f"invalid readable language column: evidence_{language}")
         for column in ("evidence_alignment_eligibility", "evidence_alignment_contract"):
@@ -118,14 +120,17 @@ def _validate(old_output: Path, patch_output: Path, repo_id: str | None) -> tupl
     return old, new, sorted(changed)
 
 
-def validate_alignment_patch(old_output: Path, patch_output: Path, *, repo_id: str | None = None) -> dict:
+def validate_alignment_patch(old_output: Path, patch_output: Path, *, repo_id: str | None = None,
+                             languages: frozenset[str] = LANGUAGES, contract: str = CONTRACT) -> dict:
     """Validate the sparse patch over the full original local release."""
-    old, new, changed = _validate(Path(old_output), Path(patch_output), repo_id)
+    old, new, changed = _validate(Path(old_output), Path(patch_output), repo_id,
+                                  languages=languages, contract=contract)
     return {"qa_rows": old["configs"]["qas"], "changed_files": changed,
             "base_revision": new["evidence_alignment"]["base_revision"]}
 
 
-def upload_alignment_update(old_output: Path, patch_output: Path, repo_id: str, *, api=None):
+def upload_alignment_update(old_output: Path, patch_output: Path, repo_id: str, *, api=None,
+                            languages: frozenset[str] = LANGUAGES, contract: str = CONTRACT):
     """Commit only QA evidence additions if all original remote files still match.
 
     The caller supplies an existing repository. No repository creation, visibility
@@ -134,7 +139,8 @@ def upload_alignment_update(old_output: Path, patch_output: Path, repo_id: str, 
     from huggingface_hub import CommitOperationAdd, HfApi
 
     old_output, patch_output = Path(old_output), Path(patch_output)
-    old, new, changed = _validate(old_output, patch_output, repo_id)
+    old, new, changed = _validate(old_output, patch_output, repo_id,
+                                  languages=languages, contract=contract)
     api = api if api is not None else HfApi(token=hf_token())
     info = api.repo_info(repo_id, repo_type="dataset", revision="main", files_metadata=True)
     revision = info.sha

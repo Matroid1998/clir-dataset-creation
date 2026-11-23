@@ -64,9 +64,9 @@ def atomic_json(path: Path, value: Any) -> None:
         os.close(directory)
 
 
-def build_request(task: dict) -> dict:
-    if task["source_language"] not in LANGUAGES or task["target_language"] not in LANGUAGES:
-        raise ValueError("Only en/de/es/fr/zh source and target languages are supported")
+def build_request(task: dict, *, languages: frozenset[str] = LANGUAGES) -> dict:
+    if task["source_language"] not in languages or task["target_language"] not in languages:
+        raise ValueError(f"Source and target languages must belong to {sorted(languages)}")
     if task["source_language"] == task["target_language"]:
         raise ValueError("Original-language evidence requires no generation request")
     passages = []
@@ -96,8 +96,8 @@ def build_request(task: dict) -> dict:
             "truncation": "disabled"}
 
 
-def request_hash(task: dict) -> str:
-    return legacy.digest(build_request(task))
+def request_hash(task: dict, *, languages: frozenset[str] = LANGUAGES) -> str:
+    return legacy.digest(build_request(task, languages=languages))
 
 
 def validate_response(task: dict, response: dict) -> tuple[list[dict], list[str]]:
@@ -138,10 +138,11 @@ def _normalize(task: dict, parsed: list[dict], first: list[dict], attempt: int, 
 
 
 def run_task(client: Any, task: dict, run_dir: Path, store: Any,
-             stop_event: threading.Event | None = None) -> list[dict]:
+             stop_event: threading.Event | None = None, *,
+             languages: frozenset[str] = LANGUAGES) -> list[dict]:
     """Checkpoint every response before retrying or returning a completed group."""
-    request = build_request(task)
-    identity = request_hash(task)
+    request = build_request(task, languages=languages)
+    identity = legacy.digest(request)
     first = None
     final = []
     attempt = 1
