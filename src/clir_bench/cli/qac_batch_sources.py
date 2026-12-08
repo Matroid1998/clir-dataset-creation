@@ -9,12 +9,12 @@ from datetime import date
 from fractions import Fraction
 from pathlib import Path
 
-from clir_bench.core import corpus
 from clir_bench.domains.chemistry.qac import decider as patent_decider
 from clir_bench.domains.legal.qac import decider as legal_decider
 from clir_bench.domains.legal.qac import persona_routing
 from clir_bench.domains.legal.structure.profile import ProfileArticleIndex
 
+from .qac import load_generation_corpus
 from .qac_batch_content import LEGAL, digest, freeze_payload, patent_payload
 
 
@@ -94,8 +94,7 @@ def groups(context, config, profiles, used, scan_limit):
         return
 
     specification = context.domain.source(source)
-    grouped = corpus.load_grouped(context.workspace.corpus_csv(specification), context.schema)
-    context.domain.qac_validate_corpus(grouped, context.schema)
+    grouped = load_generation_corpus(context.workspace.corpus_csv(specification), context)
     pool = []
     for publication, endpoints in grouped.items():
         if publication in used:

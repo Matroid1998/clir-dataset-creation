@@ -295,6 +295,16 @@ def _generation_config(args: argparse.Namespace, context: AppContext) -> qagen.G
     )
 
 
+def load_generation_corpus(path: Path, context: AppContext):
+    grouped = corpus_io.load_grouped(path, context.schema)
+    if validate := context.domain.qac_validate_corpus:
+        validate(grouped, context.schema)
+    if eligible_groups := context.domain.qac_eligible_groups:
+        eligible = eligible_groups(context, grouped.keys())
+        grouped = {key: rows for key, rows in grouped.items() if key in eligible}
+    return grouped
+
+
 def _generate(args: argparse.Namespace, context: AppContext) -> int:
     domain = context.domain
     source = domain.source(args.source)
@@ -310,9 +320,7 @@ def _generate(args: argparse.Namespace, context: AppContext) -> int:
         )
 
     schema = context.schema
-    grouped = corpus_io.load_grouped(corpus_path, schema)
-    if domain.qac_validate_corpus:
-        domain.qac_validate_corpus(grouped, schema)
+    grouped = load_generation_corpus(corpus_path, context)
     plan = plan_builder(context=context, source=source, grouped=grouped, args=args)
     if args.limit:
         plan = plan[: args.limit]

@@ -200,10 +200,13 @@ def test_route_screens_patents_once_and_is_independent_of_completion_order(conte
 
 @pytest.mark.parametrize("outcome", ["lookup", "skip", "dry_run", "invalid"])
 def test_cli_decider_controls_generation_and_preserves_audit(
-    context, tmp_path, monkeypatch, outcome,
+    context, tmp_path, monkeypatch, outcome, classification_release,
 ):
     source = "gp"
     rows = source_rows()
+    classification_release(context.workspace.data_dir, {
+        rows[0]["publication_number"]: (["A61K31/00"], []),
+    })
     corpus.write_rows(context.workspace.corpus_csv(source), rows, tuple(rows[0]))
     parser = build_parser(context, domains.load_module("chemistry"))
     output = tmp_path / f"{source}.csv"

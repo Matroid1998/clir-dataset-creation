@@ -138,13 +138,21 @@ class Provider:
 
 
 @pytest.mark.parametrize("source,questions", [("eurlex", 6), ("un", 6), ("gp", 7)])
-def test_batch_cli_uses_existing_parsers_and_finishes_quotas(tmp_path, monkeypatch, source, questions):
+def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
+    tmp_path, monkeypatch, source, questions, classification_release,
+):
     monkeypatch.setenv("CLIR_PROMPT_SOURCE", "local")
     monkeypatch.delenv("CLIR_PROMPT_MANIFEST", raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "mock-batch-key")
     run_dir = tmp_path / source
     provider = Provider(source)
     monkeypatch.setattr(batch_api, "openrouter", provider)
+    if source == "gp":
+        data_dir = tmp_path / "data"
+        monkeypatch.setenv("CLIR_DATA_DIR", str(data_dir))
+        classification_release(data_dir, {
+            f"gp-target-{index}": ([], ["C07C1/00"]) for index in range(24)
+        })
 
     prototype = case(source)[2] if source != "gp" else None
     rounds = 0
@@ -203,6 +211,16 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(tmp_path, monkeypat
     poll = ["--poll-seconds", "0.001"]
 
     assert main(prefix + ["route"] + route + destination) == 0
+    if source == "gp":
+        with sqlite3.connect(run_dir / "run.sqlite") as db:
+            db.execute("""
+                INSERT INTO targets (key, parent, language, published, mode, state)
+                VALUES ('unclassified', 'unclassified', 'en', '2021-01-01', 'lookup', 'routed')
+            """)
+        assert main(prefix + ["generate"] + destination + poll) == 1
+        assert not provider.jobs
+        with sqlite3.connect(run_dir / "run.sqlite") as db:
+            db.execute("DELETE FROM targets WHERE key='unclassified'")
     assert main(prefix + ["generate"] + destination + poll) == 0
     assert main(prefix + ["generate"] + destination + poll) == 0
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0

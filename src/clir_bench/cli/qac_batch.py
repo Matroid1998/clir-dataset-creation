@@ -359,6 +359,14 @@ class Run:
             yield key, json.loads(data), json.loads(candidates) if candidates else None
 
     def generate(self):
+        if eligible_groups := self.context.domain.qac_eligible_groups:
+            routed = {key for (key,) in self.db.execute("SELECT key FROM targets WHERE state='routed'")}
+            ineligible = routed - eligible_groups(self.context, routed)
+            if ineligible:
+                raise ValueError(
+                    f"{len(ineligible)} routed publication(s) fail the current generation filter. "
+                    "Route a new batch run."
+                )
         for key, target, _ in self._target_rows("routed"):
             calls = self._generation_calls(target)
             try:

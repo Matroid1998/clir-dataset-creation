@@ -251,6 +251,9 @@ class DomainSpec:
     # Optional source/provenance validation before planning or regrading.
     qac_validate_corpus: Callable[..., Any] | None = None
 
+    # Optional source-group eligibility for new generation.
+    qac_eligible_groups: Callable[..., set[str]] | None = None
+
     # Logical key -> path relative to the data root. Reproduces the legacy
     # on-disk names so existing data files keep working unmoved.
     data_layout: Mapping[str, str] = field(default_factory=dict)

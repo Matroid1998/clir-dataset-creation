@@ -23,6 +23,7 @@ from clir_bench.domains.chemistry.qac.decider import route_plan
 from clir_bench.domains.chemistry.qac.plans import PLANS
 from clir_bench.domains.chemistry.schema import SCHEMA
 from clir_bench.domains.chemistry.sources.abstract_pairs import DATASET_REPO, validate_corpus
+from clir_bench.domains.chemistry.sources.classification import eligible_publications
 
 LANGUAGES = LanguageSpec(
     inventory=vocab.WORKING_LANGUAGES,
@@ -128,6 +129,7 @@ SPEC = DomainSpec(
     qac_candidate_parser=parse_candidates,
     qac_route_plan=route_plan,
     qac_validate_corpus=validate_corpus,
+    qac_eligible_groups=eligible_publications,
 )
 
 

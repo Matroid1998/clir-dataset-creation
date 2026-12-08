@@ -303,7 +303,7 @@ def test_legacy_default_parser_still_supports_semantic_generation(monkeypatch):
 
 @pytest.mark.parametrize("generator", [None, "provider/manual"])
 def test_cli_generation_and_regrading_preserve_source_metadata_and_replace_grade_audits(
-    monkeypatch, tmp_path, generator,
+    monkeypatch, tmp_path, generator, classification_release,
 ):
     from clir_bench import domains
     from clir_bench.cli import build_parser
@@ -325,9 +325,21 @@ def test_cli_generation_and_regrading_preserve_source_metadata_and_replace_grade
     )
     assert candidate["evidence_language"] == "en"
     source = document(candidate)
+    outside = "EP-2222222-A1"
+    missing = "EP-3333333-A1"
+    classification_release(context.workspace.data_dir, {
+        source["publication_number"]: ([], [" A61P35/00"]),
+        outside: (["H01M10/052"], ["G01N1/00"]),
+        missing: (None, []),
+    })
     source_rows = accepted_documents([
         source, dict(source, id=f"{source['publication_number']}_fr", language="fr",
                      context="Autre version française du document."),
+        *[
+            {"publication_number": publication, "id": f"{publication}_{language}",
+             "language": language, "context": "Publication without matching classifications."}
+            for publication in (outside, missing) for language in ("en", "fr")
+        ],
     ])
     corpus.write_rows(context.workspace.corpus_csv("gp"), source_rows, tuple(source_rows[0]))
     monkeypatch.setattr(cli, "client_for", lambda model: None)
@@ -354,7 +366,7 @@ def test_cli_generation_and_regrading_preserve_source_metadata_and_replace_grade
     output = tmp_path / "generated.csv"
     args = parser.parse_args([
         "qac", "generate", "--source", "gp", "--langs", "en", "--modes", "constraint_search",
-        "--questions", "1", "--limit", "1", "--output", str(output),
+        "--questions", "3", "--output", str(output),
         *(["--generation-model", generator] if generator else []),
     ])
     assert args.handler(args, context) == 0
@@ -403,7 +415,7 @@ def test_cli_generation_and_regrading_preserve_source_metadata_and_replace_grade
 
 @pytest.mark.parametrize("use_decider", [False, True])
 def test_french_documents_use_french_prompts_and_exact_source_through_regrading(
-    monkeypatch, tmp_path, use_decider,
+    monkeypatch, tmp_path, use_decider, classification_release,
 ):
     from clir_bench import domains
     from clir_bench.cli import build_parser
@@ -418,6 +430,7 @@ def test_french_documents_use_french_prompts_and_exact_source_through_regrading(
     ), SPEC)
     parser = build_parser(context, domains.load_module("chemistry"))
     family = "EP-1234567-A1"
+    classification_release(context.workspace.data_dir, {family: (["C07C1/00"], [])})
     rows = accepted_documents([
         {"publication_number": family, "id": f"{family}_fr", "language": "fr",
          "context": "Le catalyseur A est une zéolite."},
