@@ -8,7 +8,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from clir_bench.core.context import AppContext
-from clir_bench.domains.chemistry.vocabulary import CORE_CHEMISTRY_PREFIXES
+from clir_bench.domains.chemistry.vocabulary import GENERATION_CLASSIFICATION_PREFIXES
 
 RELEASE_REPO = "MehdiAstaraki/google-patents-generated-qa-verified-20261118"
 RELEASE_REVISION = "ac1007ab4a8917650c98c8c11f26825380e8fd57"
@@ -67,7 +67,7 @@ def eligible_publications(context: AppContext, publications: Collection[str]) ->
         )
         for row in table.to_pylist():
             if any(
-                code.strip().upper().startswith(CORE_CHEMISTRY_PREFIXES)
+                "".join(code.upper().split()).startswith(GENERATION_CLASSIFICATION_PREFIXES)
                 for field in CODE_FIELDS for code in (row[field] or ()) if code
             ):
                 eligible.add(row["publication_number"])

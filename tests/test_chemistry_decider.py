@@ -205,7 +205,7 @@ def test_cli_decider_controls_generation_and_preserves_audit(
     source = "gp"
     rows = source_rows()
     classification_release(context.workspace.data_dir, {
-        rows[0]["publication_number"]: (["A61K31/00"], []),
+        rows[0]["publication_number"]: (["B01J 23/00"], []),
     })
     corpus.write_rows(context.workspace.corpus_csv(source), rows, tuple(rows[0]))
     parser = build_parser(context, domains.load_module("chemistry"))

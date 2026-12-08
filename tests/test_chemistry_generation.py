@@ -328,8 +328,11 @@ def test_cli_generation_and_regrading_preserve_source_metadata_and_replace_grade
     outside = "EP-2222222-A1"
     missing = "EP-3333333-A1"
     classification_release(context.workspace.data_dir, {
-        source["publication_number"]: ([], [" A61P35/00"]),
-        outside: (["H01M10/052"], ["G01N1/00"]),
+        source["publication_number"]: (["A61P35/00"], [" a61k 47/12 "]),
+        outside: (
+            ["C25B1/00", "A61K31/00", "A61P35/00"],
+            ["B01J2310/00", "G01N33/00", "H01M10/052"],
+        ),
         missing: (None, []),
     })
     source_rows = accepted_documents([

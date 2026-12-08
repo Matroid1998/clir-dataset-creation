@@ -76,6 +76,14 @@ CORE_CHEMISTRY_PREFIXES = ("C", "A61K", "A61P")
 GP_CPC_PREFIXES = CORE_CHEMISTRY_PREFIXES
 GP_IPC_PREFIXES = CORE_CHEMISTRY_PREFIXES
 
+# Generation accepts these IPC/CPC branches. A trailing slash bounds the main group.
+GENERATION_CLASSIFICATION_PREFIXES = (
+    "C01", "C07B", "C07C", "C07D", "C07F", "C07H", "C07J",
+    "C08B", "C08F", "C08G", "C08K", "C08L", "C09B", "C09C", "C09D", "C09J", "C11D",
+    "B01J21/", "B01J23/", "B01J25/", "B01J27/", "B01J29/", "B01J31/",
+    "A61K47/", "G01N31/",
+)
+
 # EPO: broader classification list, since no chemical annotation is available.
 EPO_CLASSIFICATION_PREFIXES = (
     "C", "A01N", "A23L", "A61K", "A61P",

@@ -74,11 +74,17 @@ endpoint languages in `en`, `de`, `fr`, `es`, `zh`, `ja` or `ru`. It preserves
 each endpoint's full cleaned abstract. `--languages` can further restrict that set;
 `--revision` resolves and records an immutable upstream commit.
 
-Chemistry question generation uses accepted abstracts only for publications with
-an IPC or CPC code starting with `C`, `A61K`, or `A61P` in the
+Chemistry question generation matches each accepted abstract's exact publication number in the
 [pinned verified corpus](https://huggingface.co/datasets/MehdiAstaraki/google-patents-generated-qa-verified-20261118/tree/ac1007ab4a8917650c98c8c11f26825380e8fd57).
-The generation commands match exact publication numbers against that release and
-skip publications without a matching code.
+At least one IPC or CPC code must belong to one of the following branches. Each
+main group includes all its subgroups.
+
+| Chemistry area | Qualifying IPC or CPC codes |
+| --- | --- |
+| Inorganic and molecular chemistry | `C01`, `C07B`, `C07C`, `C07D`, `C07F`, `C07H`, `C07J` |
+| Polymers and formulations | `C08B`, `C08F`, `C08G`, `C08K`, `C08L`, `C09B`, `C09C`, `C09D`, `C09J`, `C11D` |
+| Catalysts | `B01J 21/00`, `B01J 23/00`, `B01J 25/00`, `B01J 27/00`, `B01J 29/00`, `B01J 31/00` |
+| Pharmaceutical formulations and chemical analysis | `A61K 47/00`, `G01N 31/00` |
 
 The corpus, accepted pair records and import manifest are stored under
 `data/chemistry/ai4chem_abstract_pairs/`. Historical Google Patents and EPO files

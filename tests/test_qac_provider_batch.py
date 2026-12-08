@@ -151,7 +151,8 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
         data_dir = tmp_path / "data"
         monkeypatch.setenv("CLIR_DATA_DIR", str(data_dir))
         classification_release(data_dir, {
-            f"gp-target-{index}": ([], ["C07C1/00"]) for index in range(24)
+            **{f"gp-target-{index}": ([], ["C07C1/00"]) for index in range(24)},
+            "old-policy-only": (["C22C38/00"], ["A61K31/00"]),
         })
 
     prototype = case(source)[2] if source != "gp" else None
@@ -215,12 +216,12 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
         with sqlite3.connect(run_dir / "run.sqlite") as db:
             db.execute("""
                 INSERT INTO targets (key, parent, language, published, mode, state)
-                VALUES ('unclassified', 'unclassified', 'en', '2021-01-01', 'lookup', 'routed')
+                VALUES ('old-policy-only', 'old-policy-only', 'en', '2021-01-01', 'lookup', 'routed')
             """)
         assert main(prefix + ["generate"] + destination + poll) == 1
         assert not provider.jobs
         with sqlite3.connect(run_dir / "run.sqlite") as db:
-            db.execute("DELETE FROM targets WHERE key='unclassified'")
+            db.execute("DELETE FROM targets WHERE key='old-policy-only'")
     assert main(prefix + ["generate"] + destination + poll) == 0
     assert main(prefix + ["generate"] + destination + poll) == 0
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
