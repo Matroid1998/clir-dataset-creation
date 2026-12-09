@@ -1,0 +1,19 @@
+{
+  "dataset": "BASF-AI/ai4chem-clir-google-patents-family-abstract-pairs-10",
+  "revision": "238c25cddf76a439b70904a62b9ba567c75d080b",
+  "shards": {
+    "data/de-es/train-00000-of-00001.parquet": "6bfae5bddaa7160b69defa4219be5b9c855dc27ce6ac4d92e45386c11ed22233",
+    "data/de-ru/train-00000-of-00001.parquet": "a9e36387c7248ddc8ae51d8e8619d37921612b6f07bb822e2819b61a6ab0e3aa",
+    "data/ja-de/train-00000-of-00001.parquet": "d1ebd430e6d8e172ed8eaa11dc1c5cad4c23864c0d366fea1170e689a804e1d7",
+    "data/ja-es/train-00000-of-00002.parquet": "5e6614488b40df4db347d24a43bdb745f7b62fb429c7704d6ab14f7e74d00918",
+    "data/ja-es/train-00001-of-00002.parquet": "5aba17d58f9d0ea5e8205adff895ab7cd21eb7e4b930dcf0d5bc4059f9af23ea",
+    "data/ja-ru/train-00000-of-00001.parquet": "e1e217899d8b3f94a8661d5b4503b019902e6eb7b1a7277fabb8b53380f2d3ec",
+    "data/ja-zh/train-00000-of-00003.parquet": "190617f570d17809b7d8421b3bc0e76537b0f2703d097bdbeda5dc6a5a9458ff",
+    "data/ja-zh/train-00001-of-00003.parquet": "45105680babcd5dc17aa90bcc3dd70f4e0cf802d9f98f0ef95baa2ab66026887",
+    "data/ja-zh/train-00002-of-00003.parquet": "eef505ffc88882ee51e807f250a38a5e797a8fdc85ac4f1641b9fd9b2d082c22",
+    "data/ru-es/train-00000-of-00001.parquet": "716f092360593995a45bad6eec8ac106d9e936ba0d4122f73879cc142f5aa827",
+    "data/zh-de/train-00000-of-00001.parquet": "7f3405fbfd4b95ee178261d664427b57c541f857d487ec3a252c8b50d1265cee",
+    "data/zh-es/train-00000-of-00001.parquet": "8123836b3a70622cdb40148c82bbd6c0a145a30196ced5b7f87151c766808864",
+    "data/zh-ru/train-00000-of-00001.parquet": "23f225aefc4bfcc89617376b4856d288cbe57d8a812a9a28ae0facdcb0805932"
+  }
+}

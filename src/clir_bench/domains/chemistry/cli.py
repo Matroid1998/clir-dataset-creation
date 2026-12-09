@@ -18,7 +18,10 @@ from clir_bench.domains.chemistry.vocabulary import WORKING_LANGUAGES
 
 
 def register_cli(registrar, context: AppContext) -> None:
+    from clir_bench.domains.chemistry.family_pairs import register_commands
+
     _register_ingest(registrar)
+    register_commands(registrar.group("family-pairs", help="Score IPC-matched patent-family abstracts with Jev"))
     _register_alias_graph(registrar)
     _register_code_switch(registrar)
     _register_progressive(registrar)
