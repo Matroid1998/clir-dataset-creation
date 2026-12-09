@@ -169,6 +169,32 @@ clir code-switch build       # swap a term, see whether retrieval survives
 clir progressive all         # swap one more term per rung, measure decay
 ```
 
+#### Score patent-family abstract pairs with Jev
+
+`clir family-pairs` reads the BASF family-pair release at revision
+`238c25cddf76a439b70904a62b9ba567c75d080b`. A pair qualifies when
+`source_ipc_codes` and `target_ipc_codes` both match the same branch in the
+chemistry table above. Different subgroups of the same listed main group qualify.
+The prepared Parquet file includes both full abstracts and the shared IPC branches.
+
+```bash
+clir family-pairs fetch --snapshot snapshot
+clir family-pairs prepare --snapshot snapshot --output shared-ipc.parquet
+clir family-pairs score --input shared-ipc.parquet --output jev-results --workers 10
+```
+
+The local scorer uses `OPENROUTER_API_KEY` to call the OpenRouter Decisions endpoint.
+
+Each `part-*.parquet` holds 1,000 scored pairs, except for the final remainder.
+It includes both texts, publication IDs, shared IPC branches, the Jev verdict and
+its four probabilities. `p_close` is the sum of the `exact` and `high`
+probabilities. Press Ctrl+C to pause. The scorer finishes outstanding requests
+and saves their scores in `progress.sqlite`. To resume, repeat the scoring
+command with the same paths. It verifies completed files and reuses individual
+scores from the unfinished group. A hard shutdown can repeat a request whose
+response had yet to reach the journal. The run manifest records the input
+digest, model, rubric and expected pair count.
+
 Legal generation and model comparisons use the existing EUR-Lex and UN batch pipelines:
 
 Generation defaults to `--generation-model auto` for UN, EUR-Lex and Google Patents.
