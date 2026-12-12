@@ -36,7 +36,11 @@ CORPUS_SCHEMA = pa.schema(
 class SourceIndex:
     """Disk-backed index keeps full legal corpora out of Python memory."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, read_only: bool = False):
+        self.duplicates = 0
+        if read_only:
+            self.connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+            return
         self.connection = sqlite3.connect(path)
         self.connection.executescript("""
             CREATE TABLE units (
@@ -46,7 +50,6 @@ class SourceIndex:
             CREATE INDEX by_source ON units(corpus, source);
             CREATE INDEX by_article ON units(article_key, language);
         """)
-        self.duplicates = 0
 
     def close(self):
         self.connection.close()

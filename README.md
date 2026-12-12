@@ -158,7 +158,7 @@ skips can reduce output.
 Do not combine `--decider-model` with `--modes`. Dry runs make no model calls.
 
 The results CSV retains the decider probabilities, eligible personas, chosen persona and prompt
-hash through regrading. A sibling `<output_stem>_eligibility.json` records the prompt snapshot,
+hash through regrading. A sibling `<output_stem>_eligibility.json` records the prompt snapshot,evidence_all_languages
 source hashes and all assignments, including skips; `--append` retains earlier audit entries.
 
 Chemistry-specific benchmarks:
@@ -347,6 +347,15 @@ EUR-Lex covers every involved article or annex, and UN uses only its generation
 target block. Code validates the visible source text and computes offsets. Grading
 checks sufficiency and removable padding; entire articles are not valid excerpts.
 Answers retain their quotation, translation, or source-identifier rules.
+
+For verified EUR-Lex and UN batches, `clir --domain legal qac batch verify`
+runs multilingual evidence alignment after grading. The aligner uses
+`openai/gpt-6.1-terra` through OpenRouter (`OPENROUTER_API_KEY`) to find verbatim passages in the original language
+editions of each supporting article, annex or UN document. A question enters
+`best.csv` only when every available language has at least one exact supporting
+passage. The CSV records the passages, source IDs, offsets and alignment outcomes.
+`verify --fill` uses this count to refill language quotas. Resuming the same run
+reuses completed evidence lookups.
 
 The active bundle is `legal-evidence-spans-v1-20261104`. Existing data and published
 datasets are unchanged. To resume an older run, select its original pinned manifest

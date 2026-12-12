@@ -132,6 +132,9 @@ def run_database(directory, *, wait=False):
                 PRAGMA foreign_keys=ON;
                 CREATE TABLE IF NOT EXISTS run_config (config TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS source_profiles (path TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS legal_alignment (
+                    target TEXT PRIMARY KEY, candidate TEXT NOT NULL, result TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS screening (
                     key TEXT PRIMARY KEY, language TEXT NOT NULL, eligibility TEXT
                 );
@@ -177,11 +180,23 @@ class Run:
             "SELECT 1 FROM targets WHERE state IN ('routed','generated') LIMIT 1"
         ).fetchone())
 
+    def aligned_rows(self):
+        for rows, candidate, result in self.db.execute("""
+            SELECT t.rows,a.candidate,a.result FROM targets t
+            LEFT JOIN legal_alignment a ON a.target=t.key WHERE t.state='graded' ORDER BY t.key
+        """):
+            rows = json.loads(rows)
+            if candidate is not None:
+                for row in rows:
+                    if row["candidate_id"] == candidate:
+                        row.update(json.loads(result))
+            yield rows
+
     def winners(self):
         best_by_target = []
-        for (data,) in self.db.execute("SELECT rows FROM targets WHERE state='graded' ORDER BY key"):
-            rows = json.loads(data)
-            passing = [row for row in rows if content.passing(row, self.source)]
+        for rows in self.aligned_rows():
+            passing = [row for row in rows if content.passing(row, self.source)
+                       and (self.source not in content.LEGAL or row.get("evidence_coverage_complete"))]
             if passing:
                 best_by_target.append(max(passing, key=lambda row: float(row["total_score"])))
         return sources.winner_selection(best_by_target, self.config)
@@ -468,6 +483,10 @@ class Run:
                         rows = [dict(row, grading_status="failed") for row in candidates]
                     self._save_grades(key, target, rows, encode(calls.errors) if calls.errors else "")
             if not outstanding:
+                if self.source in content.LEGAL:
+                    from .qac_batch_alignment import align_winners
+
+                    align_winners(self)
                 return
             self.jobs.execute(stages=VERIFIERS, poll_seconds=self.poll_seconds,
                               allow_unresolved=available_only)
@@ -496,9 +515,8 @@ class Run:
             "total_score", "is_best", "evidence_spans",
         ))
         def rows():
-            for (data,) in self.db.execute(
-                    "SELECT rows FROM targets WHERE state='graded' ORDER BY key"):
-                for row in json.loads(data):
+            for group in self.aligned_rows():
+                for row in group:
                     row["is_best"] = (row["target_key"], row["candidate_id"]) in selected
                     yield row
 

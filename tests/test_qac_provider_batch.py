@@ -8,11 +8,12 @@ import sqlite3
 from collections import Counter
 from dataclasses import asdict, replace
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 import requests
 
-from clir_bench.cli import main, qac_batch_content, qac_batch_sources
+from clir_bench.cli import main, qac_batch_alignment, qac_batch_content, qac_batch_sources
 from clir_bench.cli.qac_batch_eurlex import _official_inventory
 from clir_bench.core import batch_api, grading
 from clir_bench.domains.legal.qac.evidence import EvidenceSource
@@ -36,7 +37,7 @@ def ready_legal(source, item, language, mode):
                        texts={"en": body, language: body})
         ref, kind = "target", "block"
     spans = {(ref, lang): EvidenceSource(
-        ref, item.key, lang, body, body, kind, item.parent, 1, 2
+        ref, item.key, lang, body, body, kind, item.parent, 1, 1
     ) for lang in unit.texts}
     options = {"target": unit, "references": [], "text": body, "evidence_sources": spans}
     if source == "eurlex":
@@ -145,8 +146,39 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
     monkeypatch.delenv("CLIR_PROMPT_MANIFEST", raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "mock-batch-key")
     run_dir = tmp_path / source
+    alignment_calls = []
     provider = Provider(source)
     monkeypatch.setattr(batch_api, "openrouter", provider)
+    if source != "gp":
+        from clir_bench.publishing.sources import source_row
+
+        def load_sources(index, run, profile, wanted, languages):
+            text = case(source)[3].target.texts["en"]
+            for doc in wanted:
+                for lang in languages:
+                    index.add(source_row(source, doc, doc, lang, "document", "", text,
+                                         {"line_start": 1, "line_end": 1}))
+
+        def respond(**request):
+            expected = "openai/gpt-6-luna" if source == "un" else "openai/gpt-6.1-terra"
+            assert request["model"] == expected
+            task = json.loads(request["input"])
+            alignment_calls.append(request["input"])
+            anchor = task["passages"][0]
+            missing = source == "eurlex" and anchor["anchor_id"] == "eurlex-target-2"
+            item = {"anchor_id": anchor["anchor_id"], "status": "not_found" if missing else "matched",
+                        "text": "" if missing else anchor["text"], "reason": ""}
+            if source == "un" and anchor["anchor_id"] == "un-target-0":
+                item["text"] = "This is not a verbatim passage."
+            payload = {"source_language_matches": True, "target_language_matches": True, "results": [item]}
+            reply = {"status": "completed", "model": request["model"], "output": [{
+                "content": [{"type": "output_text", "text": json.dumps(payload)}]}]}
+            return SimpleNamespace(model_dump=lambda **kwargs: reply)
+
+        client = SimpleNamespace(responses=SimpleNamespace(create=respond))
+        monkeypatch.setattr(qac_batch_alignment, "_load_sources", load_sources)
+        monkeypatch.setattr(qac_batch_alignment, "openrouter_client",
+                            lambda: SimpleNamespace(with_options=lambda **kwargs: client))
     if source == "gp":
         data_dir = tmp_path / "data"
         monkeypatch.setenv("CLIR_DATA_DIR", str(data_dir))
@@ -224,10 +256,15 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
             db.execute("DELETE FROM targets WHERE key='old-policy-only'")
     assert main(prefix + ["generate"] + destination + poll) == 0
     assert main(prefix + ["generate"] + destination + poll) == 0
+    if source == "un":
+        with sqlite3.connect(run_dir / "run.sqlite") as db:
+            db.execute("UPDATE run_config SET config=json_set(config,'$.alignment_model','openai/gpt-6-luna')")
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
     jobs = len(provider.jobs)
+    lookups = len(alignment_calls)
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
     assert len(provider.jobs) == jobs
+    assert len(alignment_calls) == lookups
     assert all(count == 1 for count in provider.requests.values())
     assert sum(key.endswith("-2") for key in provider.requests) == 1
     assert next(key for key in provider.requests if key.endswith("-2")).startswith("quality-")
@@ -240,6 +277,19 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
         winners = list(csv.DictReader(stream))
     assert len({row["target_id"] for row in winners}) == questions
     assert all(json.loads(row["evidence_spans"]) for row in winners)
+    if source != "gp":
+        expected = {"en", "de", "es", "fr"} if source == "eurlex" else {"ar", "en", "es", "fr", "ru", "zh"}
+        for row in winners:
+            assert row["evidence_coverage_complete"] == "True"
+            assert set(json.loads(row["evidence_all_languages"])) == expected
+        assert all(row["target_key"] != "eurlex-target-2" for row in winners)
+    if source == "un":
+        assert all(row["target_key"] != "un-target-0" for row in winners)
+        with sqlite3.connect(run_dir / "run.sqlite") as db:
+            saved = db.execute("SELECT result FROM legal_alignment WHERE target='un-target-0'").fetchone()
+        rejected = json.loads(saved[0])
+        assert not rejected["evidence_coverage_complete"]
+        assert all(r["status"] == "invalid" for r in rejected["evidence_alignment_status"])
     if source == "eurlex":
         assert rounds > 1
         assert max(Counter(row["document_id"] for row in winners).values()) > 2
