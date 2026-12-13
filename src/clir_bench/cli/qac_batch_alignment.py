@@ -15,8 +15,6 @@ from clir_bench.core.llm import openrouter_client
 from clir_bench.publishing.evidence import align_spans, saved_spans
 from clir_bench.publishing.sources import SourceIndex, load_eurlex, load_un
 
-from .qac_batch_content import passing
-
 
 def _load_sources(index, run, profile, wanted, languages):
     if run.source == "un":
@@ -150,32 +148,20 @@ def _align_question(index, source, row, languages, lookup):
     }
 
 
-def align_winners(run):
-    """Checkpoint each question and each paid lookup, including genuine nonmatches."""
+def align_winners(run, winners):
+    """Enrich only the selected rows in place, resuming even genuine nonmatches."""
     groups = defaultdict(list)
-    for key, rows in run.db.execute("""
-        SELECT key,rows FROM targets WHERE state='graded'
-        AND key NOT IN (SELECT target FROM legal_alignment) ORDER BY key
-    """):
-        candidates = (r for r in json.loads(rows) if passing(r, run.source))
-        best = max(candidates, key=lambda r: float(r["total_score"]), default=None)
-        if best is not None:
-            # Raw rows can contain large prompts and document bodies. Keep only alignment inputs.
-            fields = (
-                "candidate_id",
-                "question",
-                "evidence_contract",
-                "evidence_spans",
-                "target_id",
-                "block_id",
-                "doc_id",
-                "document_id",
-                "line_start",
-                "line_end",
-            )
-            groups[best.get("eurlex_dataset_identity")].append(
-                (key, {k: best[k] for k in fields if k in best})
-            )
+    for row in winners:
+        key = row["target_key"]
+        saved = run.db.execute(
+            "SELECT candidate,result FROM legal_alignment WHERE target=?", (key,)
+        ).fetchone()
+        if saved is None:
+            groups[row.get("eurlex_dataset_identity")].append(row)
+        elif saved[0] != row["candidate_id"]:
+            raise ValueError(f"Saved alignment belongs to another candidate for {key}")
+        else:
+            row.update(json.loads(saved[1]))
 
     if not groups:
         return
@@ -186,7 +172,7 @@ def align_winners(run):
     for profile, questions in groups.items():
         wanted = {
             s["doc_id"] if run.source == "un" else s["source_id"]
-            for _, row in questions
+            for row in questions
             for s in saved_spans(row)
         }
         with TemporaryDirectory(dir=run.directory) as tmp:
@@ -195,8 +181,7 @@ def align_winners(run):
                 _load_sources(index, run, profile, wanted, sorted(languages))
                 index.connection.commit()
 
-            def process(item, source_path=path):
-                key, row = item
+            def process(row, source_path=path):
                 # Each worker reads the same immutable source inventory on its own connection.
                 with closing(SourceIndex(source_path, read_only=True)) as reader:
                     result = _align_question(
@@ -206,12 +191,15 @@ def align_winners(run):
                         languages,
                         lambda t, langs: _lookup(client, t, checkpoints, langs, model),
                     )
-                return key, row["candidate_id"], json.dumps(result, ensure_ascii=False)
+                return row, result
 
             with ThreadPoolExecutor(max_workers=run.config["workers"]) as pool:
                 # Bound already-submitted paid work if one lookup fails.
                 width = run.config["workers"]
                 for start in range(0, len(questions), width):
-                    for result in pool.map(process, questions[start : start + width]):
+                    for row, result in pool.map(process, questions[start : start + width]):
                         with run.db:
-                            run.db.execute("INSERT INTO legal_alignment VALUES (?,?,?)", result)
+                            run.db.execute("INSERT INTO legal_alignment VALUES (?,?,?)", (
+                                row["target_key"], row["candidate_id"], json.dumps(result, ensure_ascii=False)
+                            ))
+                        row.update(result)

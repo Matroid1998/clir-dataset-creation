@@ -348,14 +348,23 @@ target block. Code validates the visible source text and computes offsets. Gradi
 checks sufficiency and removable padding; entire articles are not valid excerpts.
 Answers retain their quotation, translation, or source-identifier rules.
 
-For verified EUR-Lex and UN batches, `clir --domain legal qac batch verify`
-runs multilingual evidence alignment after grading. The aligner uses
-`openai/gpt-6.1-terra` through OpenRouter (`OPENROUTER_API_KEY`) to find verbatim passages in the original language
-editions of each supporting article, annex or UN document. A question enters
-`best.csv` only when every available language has at least one exact supporting
-passage. The CSV records the passages, source IDs, offsets and alignment outcomes.
-`verify --fill` uses this count to refill language quotas. Resuming the same run
-reuses completed evidence lookups.
+For EUR-Lex and UN, `clir --domain legal qac batch verify --run-dir RUN`
+checks faithfulness and question quality. It ranks passing candidates with
+original `evidence_spans`, keeps at most one per target and applies the language
+and recency quotas. `verify --fill` generates and grades replacements until
+the quotas are met or eligible targets run out. In `summary.json`,
+`passing_targets` counts targets with a passing candidate before quotas and
+`kept` counts the selection in `best.csv`. Multilingual coverage has no effect
+on either count, including when resuming a previously aligned run.
+
+After verification is complete, the optional command
+`clir --domain legal qac batch align --run-dir RUN` looks up multilingual
+evidence for the selected questions through OpenRouter. It reuses saved
+lookups and writes `best_aligned.csv` and `alignment_summary.json` separately.
+The aligned file retains every selected question and records verbatim passages,
+source IDs, offsets and lookup outcomes. Check `evidence_coverage_complete`
+for coverage of all available languages. Running alignment leaves the original
+grade exports and selection unchanged.
 
 The active bundle is `legal-evidence-spans-v1-20261104`. Existing data and published
 datasets are unchanged. To resume an older run, select its original pinned manifest

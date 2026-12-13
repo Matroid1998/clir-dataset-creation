@@ -58,7 +58,12 @@ def register(subparsers, context):
     verify_mode.add_argument("--fill", action="store_true", help="Repeat the stages for quota deficits")
     verify_mode.add_argument("--after-generation", action="store_true",
                              help="Wait for accepted generation jobs and verify available candidates")
-    for stage in (route, generate, verify):
+    commands = [route, generate, verify]
+    if any(source in content.LEGAL for source in available):
+        commands.append(stages.add_parser(
+            "align", help="Find multilingual evidence for the completed legal selection"
+        ))
+    for stage in commands:
         stage.add_argument("--run-dir", required=True, type=Path)
         stage.set_defaults(handler=run)
     for stage in (generate, verify):
@@ -180,26 +185,23 @@ class Run:
             "SELECT 1 FROM targets WHERE state IN ('routed','generated') LIMIT 1"
         ).fetchone())
 
-    def aligned_rows(self):
-        for rows, candidate, result in self.db.execute("""
-            SELECT t.rows,a.candidate,a.result FROM targets t
-            LEFT JOIN legal_alignment a ON a.target=t.key WHERE t.state='graded' ORDER BY t.key
-        """):
-            rows = json.loads(rows)
-            if candidate is not None:
-                for row in rows:
-                    if row["candidate_id"] == candidate:
-                        row.update(json.loads(result))
-            yield rows
+    def graded_rows(self):
+        for (rows,) in self.db.execute("SELECT rows FROM targets WHERE state='graded' ORDER BY key"):
+            yield json.loads(rows)
 
-    def winners(self):
+    def selection(self):
+        """Use only source evidence and verifier grades, even for previously aligned runs."""
         best_by_target = []
-        for rows in self.aligned_rows():
-            passing = [row for row in rows if content.passing(row, self.source)
-                       and (self.source not in content.LEGAL or row.get("evidence_coverage_complete"))]
+        for rows in self.graded_rows():
+            passing = [row for row in rows if content.passing(row, self.source)]
             if passing:
                 best_by_target.append(max(passing, key=lambda row: float(row["total_score"])))
-        return sources.winner_selection(best_by_target, self.config)
+        cutoff = self.config["recent_since"]
+        older = sum(row["source_date"] < cutoff for row in best_by_target) if cutoff else 0
+        return sources.winner_selection(best_by_target, self.config), len(best_by_target), older
+
+    def winners(self):
+        return self.selection()[0]
 
     def route(self, *, recent_only=False):
         config = self.config
@@ -211,7 +213,7 @@ class Run:
             print("Existing targets are ready for generation or verification", flush=True)
             return 0
 
-        winners = self.winners()
+        winners, _, verified_older = self.selection()
         counts = Counter(row["question_language"] for row in winners)
         deficits = {lang: goal - counts[lang] for lang, goal in config["quotas"].items()}
         remaining = sum(deficits.values())
@@ -223,6 +225,10 @@ class Run:
         recent_remaining = max(0, goal_recent - kept_recent)
         older_remaining = min(remaining, config["questions"] - goal_recent
                               - (len(winners) - kept_recent))
+        # The distinct-act constraint can temporarily exclude every older winner.
+        # Fill the recent deficit before paying for more older acts.
+        if self.source == "eurlex" and recent_remaining and verified_older > len(winners) - kept_recent:
+            older_remaining = 0
         age_goals = (
             {True: remaining, False: 0} if recent_only else
             {True: recent_remaining, False: older_remaining}
@@ -483,10 +489,6 @@ class Run:
                         rows = [dict(row, grading_status="failed") for row in candidates]
                     self._save_grades(key, target, rows, encode(calls.errors) if calls.errors else "")
             if not outstanding:
-                if self.source in content.LEGAL:
-                    from .qac_batch_alignment import align_winners
-
-                    align_winners(self)
                 return
             self.jobs.execute(stages=VERIFIERS, poll_seconds=self.poll_seconds,
                               allow_unresolved=available_only)
@@ -507,7 +509,7 @@ class Run:
                             (encode(rows), error, key))
 
     def export(self):
-        best = self.winners()
+        best, passing_count, _ = self.selection()
         selected = {(row["target_key"], row["candidate_id"]) for row in best}
         fields = dict.fromkeys((
             "corpus", "target_id", "document_id", "source_date", "question_language", "mode",
@@ -515,7 +517,7 @@ class Run:
             "total_score", "is_best", "evidence_spans",
         ))
         def rows():
-            for group in self.aligned_rows():
+            for group in self.graded_rows():
                 for row in group:
                     row["is_best"] = (row["target_key"], row["candidate_id"]) in selected
                     yield row
@@ -539,6 +541,7 @@ class Run:
             complete = all(languages[lang] == goal for lang, goal in config["quotas"].items())
         summary = {
             "complete": complete, "source": self.source, "target": config["questions"],
+            "passing_targets": passing_count,
             "kept": len(best), "language_goals": config["quotas"], "by_language": dict(languages),
             "minimum_recent_questions": config["min_recent"], "recent_questions": len(recent),
             "parent_documents": len(parents), "recent_parent_documents": len(recent_parents),
@@ -548,6 +551,34 @@ class Run:
         print(f"{self.source}: {len(best)}/{config['questions']} verified winners -> {self.directory}",
               flush=True)
         return complete
+
+    def align(self):
+        """Enrich the final selection without changing the verifier exports or quotas."""
+        from .qac_batch_alignment import align_winners
+
+        if self.source not in content.LEGAL:
+            raise ValueError("Multilingual evidence is available only for EUR-Lex and UN")
+        summary = self.directory / "summary.json"
+        if self.pending() or not summary.exists() or not json.loads(summary.read_text())["complete"]:
+            raise ValueError("Complete verification before aligning multilingual evidence")
+        best = self.winners()
+        with (self.directory / "best.csv").open(encoding="utf-8", newline="") as stream:
+            selected = [(r["target_key"], r["candidate_id"]) for r in csv.DictReader(stream)]
+        if len(best) != self.config["questions"] or selected != [
+            (r["target_key"], r["candidate_id"]) for r in best
+        ]:
+            raise ValueError("Saved selection differs from grades. Run verify before aligning.")
+        align_winners(self, best)
+        fields = dict.fromkeys(key for row in best for key in row)
+        fields["is_best"] = None
+        _write_csv(self.directory / "best_aligned.csv", fields,
+                   (dict(row, is_best=True) for row in best))
+        covered = sum(row["evidence_coverage_complete"] for row in best)
+        _write(self.directory / "alignment_summary.json", json.dumps({
+            "source": self.source, "checked": len(best), "coverage_complete": covered,
+            "coverage_incomplete": len(best) - covered,
+        }, indent=2) + "\n")
+        print(f"{self.source}: {covered}/{len(best)} with complete multilingual evidence")
 
 
 def _write(path, text):
@@ -626,6 +657,9 @@ def run(args: argparse.Namespace, context):
             return 0
         if args.batch_stage == "generate":
             runner.generate()
+            return 0
+        if args.batch_stage == "align":
+            runner.align()
             return 0
         if args.after_generation:
             if db.execute(

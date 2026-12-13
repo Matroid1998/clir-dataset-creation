@@ -13,7 +13,13 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from clir_bench.cli import main, qac_batch_alignment, qac_batch_content, qac_batch_sources
+from clir_bench.cli import (
+    main,
+    qac_batch,
+    qac_batch_alignment,
+    qac_batch_content,
+    qac_batch_sources,
+)
 from clir_bench.cli.qac_batch_eurlex import _official_inventory
 from clir_bench.core import batch_api, grading
 from clir_bench.domains.legal.qac.evidence import EvidenceSource
@@ -21,6 +27,33 @@ from clir_bench.domains.legal.structure import cellar, eurlex_resources
 from clir_bench.domains.legal.structure.profile import ProfileArticleIndex
 from test_eurlex_resources import baseline, fake_parser, formex_zip
 from test_legal_batch_replay_integration import case
+
+
+def test_recent_act_deficit_does_not_duplicate_older_work(tmp_path, monkeypatch):
+    config = {
+        "source": "eurlex", "quotas": {"en": 2}, "questions": 2, "recent_since": "2021-01-01",
+        "min_recent": 1, "min_recent_share": 0.5, "workers": 1, "model_selection": None,
+        "persona_weights": {}, "profiles": [], "no_act_cap": True, "retries": 0,
+    }
+    context = SimpleNamespace(setting=lambda key: {})
+    older = qac_batch_sources.SourceTarget("older", "act1", "2020-01-01", ("en",), None)
+    recent = replace(older, key="newer", parent="act2", published="2022-01-01")
+    monkeypatch.setattr(qac_batch_sources, "groups", lambda *args: [([older, recent], None)])
+    screened = []
+    monkeypatch.setattr(qac_batch_sources, "assess",
+                        lambda ctx, source, item, *args, **kwargs: screened.append(item.key))
+    grade = {
+        "target_id": "saved", "document_id": "act0", "source_date": "2020-01-01",
+        "question_language": "en", "total_score": 30, "grading_status": "completed",
+        "quality_audit_status": "clear", "evidence_spans": [{"text": "evidence"}],
+    }
+    with qac_batch.run_database(tmp_path) as db:
+        db.execute("""INSERT INTO targets(key,parent,language,published,mode,state,rows)
+                      VALUES ('saved','act0','en','2020-01-01','lookup','graded',?)""",
+                   (json.dumps([grade]),))
+        run = qac_batch.Run(db, tmp_path, config, context)
+        run.route()
+    assert screened == ["newer"]
 
 
 def ready_legal(source, item, language, mode):
@@ -165,10 +198,10 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
             task = json.loads(request["input"])
             alignment_calls.append(request["input"])
             anchor = task["passages"][0]
-            missing = source == "eurlex" and anchor["anchor_id"] == "eurlex-target-2"
+            missing = source == "eurlex" and anchor["anchor_id"] == incomplete_key
             item = {"anchor_id": anchor["anchor_id"], "status": "not_found" if missing else "matched",
                         "text": "" if missing else anchor["text"], "reason": ""}
-            if source == "un" and anchor["anchor_id"] == "un-target-0":
+            if source == "un" and anchor["anchor_id"] == incomplete_key:
                 item["text"] = "This is not a verbatim passage."
             payload = {"source_language_matches": True, "target_language_matches": True, "results": [item]}
             reply = {"status": "completed", "model": request["model"], "output": [{
@@ -259,12 +292,13 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
     if source == "un":
         with sqlite3.connect(run_dir / "run.sqlite") as db:
             db.execute("UPDATE run_config SET config=json_set(config,'$.alignment_model','openai/gpt-6-luna')")
+        assert main(prefix + ["align"] + destination) == 1
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
     jobs = len(provider.jobs)
-    lookups = len(alignment_calls)
     assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
     assert len(provider.jobs) == jobs
-    assert len(alignment_calls) == lookups
+    assert not alignment_calls
+    assert not (run_dir / "evidence_alignment").exists()
     assert all(count == 1 for count in provider.requests.values())
     assert sum(key.endswith("-2") for key in provider.requests) == 1
     assert next(key for key in provider.requests if key.endswith("-2")).startswith("quality-")
@@ -278,18 +312,39 @@ def test_batch_cli_uses_existing_parsers_and_finishes_quotas(
     assert len({row["target_id"] for row in winners}) == questions
     assert all(json.loads(row["evidence_spans"]) for row in winners)
     if source != "gp":
+        assert "evidence_coverage_complete" not in winners[0]
+        assert "evidence_all_languages" not in winners[0]
+        assert not (run_dir / "best_aligned.csv").exists()
+        before = {name: (run_dir / name).read_bytes()
+                  for name in ("best.csv", "results.csv", "summary.json")}
+        incomplete_key = winners[0]["target_key"]
+        assert main(prefix + ["align"] + destination) == 0
+        lookups = len(alignment_calls)
+        assert lookups > 0
+        with (run_dir / "best_aligned.csv").open() as stream:
+            aligned = list(csv.DictReader(stream))
+        assert [r["candidate_id"] for r in aligned] == [r["candidate_id"] for r in winners]
         expected = {"en", "de", "es", "fr"} if source == "eurlex" else {"ar", "en", "es", "fr", "ru", "zh"}
-        for row in winners:
+        assert aligned[0]["evidence_coverage_complete"] == "False"
+        for row in aligned[1:]:
             assert row["evidence_coverage_complete"] == "True"
             assert set(json.loads(row["evidence_all_languages"])) == expected
-        assert all(row["target_key"] != "eurlex-target-2" for row in winners)
-    if source == "un":
-        assert all(row["target_key"] != "un-target-0" for row in winners)
+        assert json.loads((run_dir / "alignment_summary.json").read_text()) == {
+            "source": source, "checked": questions, "coverage_complete": questions - 1,
+            "coverage_incomplete": 1,
+        }
         with sqlite3.connect(run_dir / "run.sqlite") as db:
-            saved = db.execute("SELECT result FROM legal_alignment WHERE target='un-target-0'").fetchone()
-        rejected = json.loads(saved[0])
-        assert not rejected["evidence_coverage_complete"]
-        assert all(r["status"] == "invalid" for r in rejected["evidence_alignment_status"])
+            assert db.execute("SELECT count(*) FROM legal_alignment").fetchone()[0] == questions
+        # An unsuccessful lookup never causes regeneration or a change of winner.
+        assert main(prefix + ["verify", "--fill"] + destination + poll) == 0
+        assert main(prefix + ["verify", "--after-generation"] + destination + poll) == 0
+        assert main(prefix + ["align"] + destination) == 0
+        assert len(alignment_calls) == lookups
+        assert len(provider.jobs) == jobs
+        assert all((run_dir / name).read_bytes() == contents for name, contents in before.items())
+        if source == "un":
+            statuses = json.loads(aligned[0]["evidence_alignment_status"])
+            assert statuses and all(r["status"] == "invalid" for r in statuses)
     if source == "eurlex":
         assert rounds > 1
         assert max(Counter(row["document_id"] for row in winners).values()) > 2
